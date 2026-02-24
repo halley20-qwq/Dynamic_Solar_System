@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>3D 太阳系模型 (最终交付版)</title>
+    <style>
+        body { margin: 0; background-color: #000; overflow: hidden; }
+        canvas { display: block; }
+        #info {
+            position: absolute;
+            top: 10px;
+            width: 100%;
+            text-align: center;
+            color: white;
+            font-family: Arial, sans-serif;
+            z-index: 10;
+        }
+        #date-display {
+            font-size: 1.2em;
+            margin-top: 5px;
+        }
+        .ui-panel {
+            position: absolute;
+            left: 10px;
+            color: white;
+            background-color: rgba(0,0,0,0.5);
+            padding: 8px;
+            border-radius: 5px;
+            font-family: Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        #tracker-ui {
+            top: 50px;
+            flex-direction: row;
+            align-items: center;
+        }
+        #time-ui {
+            top: 100px;
+        }
+        .ui-row {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        #time-ui input[type=range] {
+            flex-grow: 1;
+        }
+        #speed-presets button {
+            padding: 2px 6px;
+        }
+        #infocard {
+            top: 50px;
+            left: auto;
+            right: 10px;
+            width: 280px;
+        }
+        #infocard h3, #infocard h4 {
+            margin: 5px 0;
+            padding: 0;
+            border-bottom: 1px solid #555;
+        }
+        #infocard h4 {
+            margin-top: 10px;
+            font-size: 0.9em;
+        }
+        #infocard p {
+            margin: 4px 0;
+            font-size: 0.8em;
+            display: flex;
+            justify-content: space-between;
+        }
+        #infocard p strong {
+            margin-right: 10px;
+        }
+    </style>
+
+    <script type="importmap">
+    {
+      "imports": {
+        "three": "./three.module.min.js",
+        "three/examples/jsm/controls/OrbitControls.js": "./OrbitControls.js"
+      }
+    }
+    </script>
+
+</head>
+<body>
+
+    <div id="info">
+        3D 太阳系模型 (最终交付版)<br>
+        <div id="date-display"></div>
+    </div>
+
+    <div id="tracker-ui" class="ui-panel">
+        <label for="target-selector">追踪目标:</label>
+        <select id="target-selector">
+            <option value="Sun">太阳 (全局视角)</option>
+        </select>
+    </div>
+
+    <div id="time-ui" class="ui-panel">
+        <div class="ui-row">
+            <label for="date-picker">跳转日期:</label>
+            <input type="date" id="date-picker">
+            <button id="now-button">回到此刻</button>
+        </div>
+        <div class="ui-row">
+            <label for="speed-slider">时间流速:</label>
+            <input type="range" id="speed-slider" min="-4" max="2" step="0.01" value="-2.854">
+            <span id="speed-label">1.00x</span>
+        </div>
+        <div class="ui-row" id="speed-presets">
+            <label>预设:</label>
+            <button data-speed="0">暂停</button>
+            <button data-speed="0.1">0.1x</button>
+            <button data-speed="1">1x</button>
+            <button data-speed="10">10x</button>
+            <button data-speed="100">100x</button>
+        </div>
+    </div>
+
+    <div id="infocard" class="ui-panel" style="display: none;">
+        <h3 id="card-name"></h3>
+        <h4>基本数据</h4>
+        <p><strong>类型:</strong> <span id="card-type"></span></p>
+        <h4>物理数据</h4>
+        <p><strong>平均半径:</strong> <span id="card-radius"></span></p>
+        <p><strong>表面积:</strong> <span id="card-area"></span></p>
+        <p><strong>体积:</strong> <span id="card-volume"></span></p>
+        <p><strong>质量:</strong> <span id="card-mass"></span></p>
+        <p><strong>平均密度:</strong> <span id="card-density"></span></p>
+        <p><strong>自转周期:</strong> <span id="card-rotation"></span></p>
+        <p><strong>转轴倾角:</strong> <span id="card-tilt"></span></p>
+        <h4>轨道数据</h4>
+        <p><strong>近日点:</strong> <span id="card-perihelion"></span></p>
+        <p><strong>远日点:</strong> <span id="card-aphelion"></span></p>
+        <p><strong>轨道周期:</strong> <span id="card-period"></span></p>
+        <p><strong>轨道倾角:</strong> <span id="card-inclination"></span></p>
+        <p><strong>轨道离心率:</strong> <span id="card-eccentricity"></span></p>
+    </div>
+    
+    <script type="module">
+
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+
+        /* --- 1. 基本设置 --- */
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 5000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+        
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true; 
+        controls.dampingFactor = 0.05;
+        controls.target.set(0, 0, 0);
+
+        const textureLoader = new THREE.TextureLoader();
+        const texturePathPrefix = './textures/';
+
+        /* --- 功能所需变量 --- */
+        const celestialObjects = {}; 
+        let activeTarget = null; 
+
+        // ** 核心修改：初始时间设定为此刻 **
+        const startDate = new Date();
+        let currentDate = new Date(startDate.getTime());
+        
+        const TIME_FACTOR_BASE_1X = 1 / (24 * 30);
+        let timeFactor = TIME_FACTOR_BASE_1X;
+
+        /* --- 尺度定义 --- */
+        const BASE_PLANET_SIZE = 2.0; 
+        const LOG_ORBIT_BASE = 100;
+        const LOG_ORBIT_FACTOR = 10;
+        const LUNAR_ORBIT_CHEAT_SCALE = 5; 
+        const animatedObjects = [];
+        const millisecondsPerDay = 24 * 60 * 60 * 1000;
+
+        /* --- 3. 天体数据库 (不变) --- */
+        const celestialBodyData = {
+            'Sun': {
+                display: { name: '太阳 (Sun)', type: '恒星 (G-type main-sequence star)', radius: '696,340 km', area: '6.09 x 10¹² km²', volume: '1.41 x 10¹⁸ km³', mass: '1.989 x 10³⁰ kg', density: '1.408 g/cm³', rotation: '约 27 地球日', tilt: '7.25°' },
+                sim: { texture: 'sun.jpg' }
+            },
+            'Mercury': {
+                display: { name: '水星 (Mercury)', type: '行星 (Terrestrial)', radius: '2,439.7 km', area: '7.48 x 10⁷ km²', volume: '6.08 x 10¹⁰ km³', mass: '3.301 x 10²³ kg', density: '5.427 g/cm³', rotation: '58.65 地球日', tilt: '0.03°', perihelion: '0.307 AU', aphelion: '0.467 AU', period: '88.0 地球日', inclination: '7.00°', eccentricity: '0.206' },
+                sim: { radius: 2439.7, distance: 0.387, period: 88.0, rotation: 58.65, tilt: 0.03, spinDir: 1, eccentricity: 0.206, inclination: 7.00, lastPerihelion: '2024-12-06' }
+            },
+            'Venus': {
+                display: { name: '金星 (Venus)', type: '行星 (Terrestrial)', radius: '6,051.8 km', area: '4.60 x 10⁸ km²', volume: '9.28 x 10¹¹ km³', mass: '4.867 x 10²⁴ kg', density: '5.243 g/cm³', rotation: '-243.02 地球日 (逆行)', tilt: '177.36°', perihelion: '0.718 AU', aphelion: '0.728 AU', period: '224.7 地球日', inclination: '3.39°', eccentricity: '0.007' },
+                sim: { radius: 6051.8, distance: 0.723, period: 224.7, rotation: 243.02, tilt: 177.36, spinDir: -1, eccentricity: 0.007, inclination: 3.39, lastPerihelion: '2024-07-10' }
+            },
+            'Earth': {
+                display: { name: '地球 (Earth)', type: '行星 (Terrestrial)', radius: '6,371 km', area: '5.10 x 10⁸ km²', volume: '1.08 x 10¹² km³', mass: '5.972 x 10²⁴ kg', density: '5.514 g/cm³', rotation: '0.997 地球日', tilt: '23.44°', perihelion: '0.983 AU', aphelion: '1.017 AU', period: '365.25 地球日', inclination: '0.00°', eccentricity: '0.017' },
+                sim: { radius: 6371, distance: 1.000, period: 365.25, rotation: 0.997, tilt: 23.44, spinDir: 1, eccentricity: 0.017, inclination: 0.00, lastPerihelion: '2025-01-04' }
+            },
+            'Mars': {
+                display: { name: '火星 (Mars)', type: '行星 (Terrestrial)', radius: '3,389.5 km', area: '1.45 x 10⁸ km²', volume: '1.63 x 10¹¹ km³', mass: '6.417 x 10²³ kg', density: '3.933 g/cm³', rotation: '1.026 地球日', tilt: '25.19°', perihelion: '1.382 AU', aphelion: '1.666 AU', period: '687.0 地球日', inclination: '1.85°', eccentricity: '0.093' },
+                sim: { radius: 3389.5, distance: 1.524, period: 687.0, rotation: 1.026, tilt: 25.19, spinDir: 1, eccentricity: 0.093, inclination: 1.85, lastPerihelion: '2024-05-08' }
+            },
+            'Jupiter': {
+                display: { name: '木星 (Jupiter)', type: '行星 (Gas Giant)', radius: '69,911 km', area: '6.14 x 10¹⁰ km²', volume: '1.43 x 10¹⁵ km³', mass: '1.898 x 10²⁷ kg', density: '1.326 g/cm³', rotation: '0.41 地球日', tilt: '3.13°', perihelion: '4.950 AU', aphelion: '5.457 AU', period: '4,332 地球日', inclination: '1.30°', eccentricity: '0.048' },
+                sim: { radius: 69911, distance: 5.203, period: 4332, rotation: 0.41, tilt: 3.13, spinDir: 1, eccentricity: 0.048, inclination: 1.30, lastPerihelion: '2023-01-20' }
+            },
+            'Saturn': {
+                display: { name: '土星 (Saturn)', type: '行星 (Gas Giant)', radius: '58,232 km', area: '4.27 x 10¹⁰ km²', volume: '8.27 x 10¹⁴ km³', mass: '5.683 x 10²⁶ kg', density: '0.687 g/cm³', rotation: '0.44 地球日', tilt: '26.73°', perihelion: '9.041 AU', aphelion: '10.124 AU', period: '10,759 地球日', inclination: '2.49°', eccentricity: '0.054' },
+                sim: { radius: 58232, distance: 9.537, period: 10759, rotation: 0.44, tilt: 26.73, spinDir: 1, eccentricity: 0.054, inclination: 2.49, lastPerihelion: '2003-07-28', ringTexture: 'saturn_ring.png' }
+            },
+            'Uranus': {
+                display: { name: '天王星 (Uranus)', type: '行星 (Ice Giant)', radius: '25,362 km', area: '8.11 x 10⁹ km²', volume: '6.83 x 10¹³ km³', mass: '8.681 x 10²⁵ kg', density: '1.27 g/cm³', rotation: '-0.72 地球日 (逆行)', tilt: '97.77°', perihelion: '18.286 AU', aphelion: '20.097 AU', period: '30,688 地球日', inclination: '0.77°', eccentricity: '0.047' },
+                sim: { radius: 25362, distance: 19.19, period: 30688, rotation: 0.72, tilt: 97.77, spinDir: -1, eccentricity: 0.047, inclination: 0.77, lastPerihelion: '1966-05-21' }
+            },
+            'Neptune': {
+                display: { name: '海王星 (Neptune)', type: '行星 (Ice Giant)', radius: '24,622 km', area: '7.61 x 10⁹ km²', volume: '6.25 x 10¹³ km³', mass: '1.024 x 10²⁶ kg', density: '1.638 g/cm³', rotation: '0.67 地球日', tilt: '28.32°', perihelion: '29.81 AU', aphelion: '30.33 AU', period: '60,182 地球日', inclination: '1.77°', eccentricity: '0.009' },
+                sim: { radius: 24622, distance: 30.07, period: 60182, rotation: 0.67, tilt: 28.32, spinDir: 1, eccentricity: 0.009, inclination: 1.77, lastPerihelion: '2042-09-05' }
+            },
+            'Pluto': {
+                display: { name: '冥王星 (Pluto)', type: '矮行星 (Dwarf Planet)', radius: '1,188.3 km', area: '1.77 x 10⁷ km²', volume: '7.05 x 10⁹ km³', mass: '1.303 x 10²² kg', density: '1.854 g/cm³', rotation: '-6.39 地球日 (逆行)', tilt: '119.61°', perihelion: '29.658 AU', aphelion: '49.305 AU', period: '90,560 地球日', inclination: '17.16°', eccentricity: '0.249' },
+                sim: { radius: 1188.3, distance: 39.48, period: 90560, rotation: 6.39, tilt: 119.61, spinDir: -1, eccentricity: 0.249, inclination: 17.16, lastPerihelion: '1989-09-05' }
+            },
+            'Moon': {
+                display: { name: '月球 (Moon)', type: '天然卫星 (Natural Satellite)', radius: '1,737.4 km', area: '3.79 x 10⁷ km²', volume: '2.19 x 10¹⁰ km³', mass: '7.342 x 10²² kg', density: '3.344 g/cm³', rotation: '27.3 地球日 (同步)', tilt: '1.54°', perihelion: '0.0024 AU (近地点)', aphelion: '0.0027 AU (远地点)', period: '27.3 地球日', inclination: '5.14°', eccentricity: '0.055' },
+                sim: { radius: 1737.4, period: 27.3, texture: 'moon.jpg' }
+            }
+        };
+
+        /* --- 创建场景 --- */
+        const starfieldTexture = textureLoader.load(texturePathPrefix + 'stars.jpg');
+        const starfieldGeometry = new THREE.SphereGeometry(3000, 64, 64);
+        const starfieldMaterial = new THREE.MeshBasicMaterial({ map: starfieldTexture, side: THREE.BackSide });
+        const starfield = new THREE.Mesh(starfieldGeometry, starfieldMaterial);
+        scene.add(starfield);
+        
+        const sunTexture = textureLoader.load(texturePathPrefix + celestialBodyData.Sun.sim.texture);
+        const sunGeometry = new THREE.SphereGeometry(7, 32, 32);
+        const sunMaterial = new THREE.MeshBasicMaterial({ map: sunTexture });
+        const sunMesh = new THREE.Mesh(sunGeometry, sunMaterial);
+        scene.add(sunMesh);
+        celestialObjects['Sun'] = sunMesh;
+        
+        const pointLight = new THREE.PointLight(0xFFFFFF, 3.0, 5000);
+        scene.add(pointLight);
+        const ambientLight = new THREE.AmbientLight(0xFFFFFF, 0.1);
+        scene.add(ambientLight);
+        
+        let earthSystemNode = null;
+        
+        /* --- 循环创建行星 --- */
+        Object.keys(celestialBodyData).forEach(bodyName => {
+            const data = celestialBodyData[bodyName];
+            if (!data.sim.distance) return;
+
+            const p = data.sim;
+            const orbitPivot = new THREE.Object3D();
+            scene.add(orbitPivot);
+            if (p.inclination) orbitPivot.rotation.x = p.inclination * (Math.PI / 180);
+            
+            const planetSystem = new THREE.Object3D();
+            orbitPivot.add(planetSystem);
+            
+            const axialTiltNode = new THREE.Object3D();
+            axialTiltNode.rotation.x = p.tilt * (Math.PI / 180); 
+            planetSystem.add(axialTiltNode);
+            
+            const scaledRadius = BASE_PLANET_SIZE * Math.sqrt(p.radius / celestialBodyData.Earth.sim.radius);
+            const geometry = new THREE.SphereGeometry(scaledRadius, 32, 32);
+            const planetTexture = textureLoader.load(texturePathPrefix + bodyName.toLowerCase() + '.jpg');
+            const material = new THREE.MeshStandardMaterial({ map: planetTexture });
+            const planetMesh = new THREE.Mesh(geometry, material);
+            axialTiltNode.add(planetMesh);
+            celestialObjects[bodyName] = planetMesh;
+
+            const a_scaled = LOG_ORBIT_BASE * Math.log10(p.distance * LOG_ORBIT_FACTOR);
+            const e = p.eccentricity;
+            const b_scaled = a_scaled * Math.sqrt(1 - e * e);
+            const c_scaled = a_scaled * e;
+            const orbitCurve = new THREE.EllipseCurve(c_scaled, 0, a_scaled, b_scaled, 0, 2 * Math.PI, false, 0);
+            const orbitPoints = orbitCurve.getPoints(256);
+            const orbitGeometry = new THREE.BufferGeometry().setFromPoints(orbitPoints);
+            const orbitMaterial = new THREE.LineBasicMaterial({ color: 0x333333 });
+            const orbitLine = new THREE.Line(orbitGeometry, orbitMaterial);
+            orbitLine.rotation.x = Math.PI / 2; 
+            orbitPivot.add(orbitLine);
+
+            let initialDays = 0;
+            if (p.lastPerihelion && p.period) {
+                const perihelionDate = new Date(p.lastPerihelion + 'T00:00:00Z');
+                initialDays = (startDate.getTime() - perihelionDate.getTime()) / millisecondsPerDay;
+            }
+
+            animatedObjects.push({ name: bodyName, planetSystem, planetMesh, orbitCurve, initialDays, orbitPeriod: p.period, spinPeriod: p.rotation, spinDir: p.spinDir });
+            
+            if (bodyName === 'Earth') earthSystemNode = planetSystem;
+        });
+
+        const moonSim = celestialBodyData.Moon.sim;
+        if (earthSystemNode) {
+            const moonOrbitPivot = new THREE.Object3D();
+            const newMoonDate = new Date('2024-12-31T00:00:00Z');
+            const moonInitialDays = (startDate.getTime() - newMoonDate.getTime()) / millisecondsPerDay;
+            const moonInitialProgress = moonInitialDays / moonSim.period;
+            moonOrbitPivot.rotation.y = moonInitialProgress * 2 * Math.PI;
+
+            const moonScaledRadius = BASE_PLANET_SIZE * Math.sqrt(moonSim.radius / celestialBodyData.Earth.sim.radius);
+            const moonGeometry = new THREE.SphereGeometry(moonScaledRadius, 16, 16);
+            const moonTexture = textureLoader.load(texturePathPrefix + moonSim.texture);
+            const moonMaterial = new THREE.MeshStandardMaterial({ map: moonTexture });
+            const moonMesh = new THREE.Mesh(moonGeometry, moonMaterial);
+            moonMesh.position.x = LUNAR_ORBIT_CHEAT_SCALE; 
+            moonOrbitPivot.add(moonMesh); 
+            earthSystemNode.add(moonOrbitPivot);
+            celestialObjects['Moon'] = moonMesh;
+            animatedObjects.push({ name: 'Moon', orbitPivot: moonOrbitPivot, orbitPeriod: moonSim.period });
+        }
+
+        /* --- 7. 设置相机和UI --- */
+        const plutoScaledDist = LOG_ORBIT_BASE * Math.log10(celestialBodyData.Pluto.sim.distance * LOG_ORBIT_FACTOR); 
+        camera.position.z = plutoScaledDist * 1.5; 
+        camera.position.y = plutoScaledDist * 0.7;
+        
+        const targetSelector = document.getElementById('target-selector');
+        Object.keys(celestialObjects).forEach(bodyName => {
+            if (bodyName !== 'Sun') {
+                const option = document.createElement('option');
+                option.value = bodyName;
+                option.innerText = celestialBodyData[bodyName].display.name.split(' ')[0];
+                targetSelector.appendChild(option);
+            }
+        });
+        
+        const infocard = document.getElementById('infocard');
+        const cardFields = {
+            name: document.getElementById('card-name'), type: document.getElementById('card-type'), radius: document.getElementById('card-radius'), area: document.getElementById('card-area'), volume: document.getElementById('card-volume'), mass: document.getElementById('card-mass'), density: document.getElementById('card-density'), rotation: document.getElementById('card-rotation'), tilt: document.getElementById('card-tilt'), perihelion: document.getElementById('card-perihelion'), aphelion: document.getElementById('card-aphelion'), period: document.getElementById('card-period'), inclination: document.getElementById('card-inclination'), eccentricity: document.getElementById('card-eccentricity'),
+        };
+
+        function updateInfoCard(bodyName) {
+            const data = celestialBodyData[bodyName];
+            if (!data) {
+                infocard.style.display = 'none';
+                return;
+            }
+            const displayData = data.display;
+            Object.keys(cardFields).forEach(key => {
+                const element = cardFields[key];
+                if (element && displayData[key]) {
+                    element.innerText = displayData[key];
+                    element.parentElement.style.display = 'flex';
+                } else if (element) {
+                    element.parentElement.style.display = 'none';
+                }
+            });
+            infocard.style.display = 'block';
+        }
+
+        targetSelector.addEventListener('change', (event) => {
+            const targetName = event.target.value;
+            if (targetName === 'Sun') {
+                activeTarget = null;
+                controls.target.set(0,0,0);
+            } else {
+                activeTarget = celestialObjects[targetName];
+            }
+            updateInfoCard(targetName);
+        });
+
+        const speedSlider = document.getElementById('speed-slider');
+        const speedLabel = document.getElementById('speed-label');
+        const dateDisplay = document.getElementById('date-display');
+        const datePicker = document.getElementById('date-picker');
+        const nowButton = document.getElementById('now-button');
+        const speedPresets = document.getElementById('speed-presets');
+
+        datePicker.value = startDate.toISOString().split('T')[0];
+
+        function updateSpeed() {
+            timeFactor = Math.pow(10, parseFloat(speedSlider.value));
+            const userMultiplier = timeFactor / TIME_FACTOR_BASE_1X;
+            let labelText = `${userMultiplier.toFixed(1)}x`;
+            if (timeFactor <= 0) { // ** 修复: 暂停判断 **
+                labelText = '暂停';
+                timeFactor = 0;
+            }
+            speedLabel.innerText = labelText;
+        }
+
+        speedSlider.addEventListener('input', updateSpeed);
+        
+        speedPresets.addEventListener('click', (event) => {
+            if (event.target.tagName === 'BUTTON') {
+                const speedMultiplier = parseFloat(event.target.dataset.speed);
+                if (speedMultiplier === 0) {
+                    // ** 修复: 直接设置timeFactor为0并更新标签 **
+                    timeFactor = 0;
+                    speedLabel.innerText = '暂停';
+                    // 可选：将滑块移动到最小值以在视觉上表示暂停
+                    speedSlider.value = speedSlider.min;
+                } else {
+                    const newTimeFactor = TIME_FACTOR_BASE_1X * speedMultiplier;
+                    speedSlider.value = Math.log10(newTimeFactor);
+                    speedSlider.dispatchEvent(new Event('input'));
+                }
+            }
+        });
+
+        datePicker.addEventListener('change', (event) => {
+            currentDate = new Date(event.target.value + 'T00:00:00Z');
+        });
+
+        nowButton.addEventListener('click', () => {
+            const now = new Date();
+            currentDate = now;
+            datePicker.value = now.toISOString().split('T')[0];
+        });
+
+        updateSpeed();
+
+        /* --- 8. 动画循环 --- */
+        function updateAllCelestialPositions(date) {
+            animatedObjects.forEach(obj => {
+                if (obj.planetSystem && obj.orbitCurve) {
+                    const simData = celestialBodyData[obj.name].sim;
+                    const perihelionDate = new Date(simData.lastPerihelion + 'T00:00:00Z');
+                    const totalDaysFromPerihelion = (date.getTime() - perihelionDate.getTime()) / millisecondsPerDay;
+                    const orbitalProgress = (totalDaysFromPerihelion / simData.period) % 1;
+                    const newPosition = obj.orbitCurve.getPoint(orbitalProgress);
+                    obj.planetSystem.position.set(newPosition.x, 0, newPosition.y); 
+                }
+            });
+        }
+        
+        function animate() {
+            requestAnimationFrame(animate);
+            const timeStep = 0.5 * timeFactor;
+            if (timeFactor > 0) {
+                currentDate.setTime(currentDate.getTime() + (timeStep * millisecondsPerDay));
+            }
+            dateDisplay.innerText = currentDate.toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            if (timeFactor > 0) {
+                updateAllCelestialPositions(currentDate);
+            }
+            animatedObjects.forEach(obj => {
+                if (obj.name === 'Moon') {
+                    obj.orbitPivot.rotation.y += (timeStep / celestialBodyData.Moon.sim.period);
+                }
+                const simData = celestialBodyData[obj.name];
+                if (simData && obj.planetMesh && simData.sim.rotation) {
+                    obj.planetMesh.rotation.y += (timeStep / simData.sim.rotation) * (simData.sim.spinDir || 1);
+                }
+            });
+            if (activeTarget) {
+                const targetPosition = new THREE.Vector3();
+                activeTarget.getWorldPosition(targetPosition); 
+                controls.target.copy(targetPosition);
+            }
+            controls.update(); 
+            renderer.render(scene, camera);
+        }
+        
+        // ** 核心修改: 页面加载后立即设置初始状态 **
+        updateAllCelestialPositions(currentDate);
+        updateInfoCard('Sun');
+        
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+    </script>
+</body>
+</html>
